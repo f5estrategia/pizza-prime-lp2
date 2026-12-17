@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // Recebe o lead do formulario e repassa para o Apps Script da planilha.
 //
 // O form posta no proprio dominio (lp.pizzaprime.com.br/api/lead) em vez de
@@ -75,7 +77,8 @@ export async function POST(req: Request) {
 
   // RD e CRM correm em paralelo com a planilha, mas só a planilha decide a resposta:
   // se um deles cair, o lead continua salvo e o formulário confirma o envio.
-  const envios = Promise.all([enviarParaRd(lead), enviarParaCrm(lead)]);
+  const eventId = typeof entrada.event_id === "string" ? entrada.event_id.slice(0, 100) : "";
+  const envios = Promise.all([enviarParaRd(lead), enviarParaCrm(lead), enviarParaMeta(req, lead, eventId)]);
 
   try {
     // text/plain: o Apps Script le o corpo via e.postData.contents, como antes.
@@ -93,6 +96,78 @@ export async function POST(req: Request) {
 
   await envios;
   return json(req, 200, { ok: true });
+}
+
+// ------------------------------------------------------------- Meta (API de Conversões)
+// O Pixel do navegador só carrega depois do aceite de cookies e perde o clique de
+// quem abre pelo navegador do Instagram: em dez/2026 a Meta marcou 1 lead no
+// SITE-VOLUME contra 7 na planilha. Aqui o CompleteRegistration sai também pelo
+// servidor, com o mesmo event_id do evento do GTM, e a Meta conta uma vez só.
+// Sem META_CAPI_TOKEN (token da API de Conversões do pixel, na Vercel), não faz nada.
+
+const META_PIXEL = process.env.META_PIXEL_ID || "2964079210325533";
+
+const LP_META: Record<string, string> = {
+  "formulario-lp-franquia": "principal",
+  "formulario-lp-franquia-folheto": "franquia",
+  "formulario-lp-negocio": "negocio",
+  "formulario-lp-oportunidade": "oportunidade",
+};
+
+const sha = (v: string) => (v ? createHash("sha256").update(v).digest("hex") : "");
+const semAcento = (v: string) =>
+  (v || "").normalize("NFD").toLowerCase().replace(/[^a-z0-9]/g, "");
+const telefoneMeta = (v: string) => {
+  let d = (v || "").replace(/\D/g, "");
+  if (d && d.length <= 11) d = "55" + d;
+  return d;
+};
+
+async function enviarParaMeta(req: Request, lead: Record<string, string>, eventId: string): Promise<void> {
+  const token = process.env.META_CAPI_TOKEN;
+  if (!token) return;
+
+  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+  const user_data: Record<string, unknown> = {
+    em: [sha(lead.email.trim().toLowerCase())],
+    ph: [sha(telefoneMeta(lead.telefone))],
+    fn: [sha(semAcento(lead.nome.trim().split(/\s+/)[0] || ""))],
+    ct: lead.cidade ? [sha(semAcento(lead.cidade))] : undefined,
+    country: [sha("br")],
+    external_id: lead.external_id ? [sha(lead.external_id)] : undefined,
+    fbc: lead.fbc || undefined,
+    fbp: lead.fbp || undefined,
+    client_ip_address: ip || undefined,
+    client_user_agent: req.headers.get("user-agent") || undefined,
+  };
+
+  const evento: Record<string, unknown> = {
+    event_name: "CompleteRegistration",
+    event_time: Math.floor(Date.now() / 1000),
+    action_source: "website",
+    event_source_url: req.headers.get("referer") || "https://lp.pizzaprime.com.br/",
+    user_data,
+    custom_data: { content_name: LP_META[lead.identificador] || "principal" },
+  };
+  if (eventId) evento.event_id = eventId;
+
+  const corpo: Record<string, unknown> = { data: [evento] };
+  if (process.env.META_TEST_EVENT_CODE) corpo.test_event_code = process.env.META_TEST_EVENT_CODE;
+
+  try {
+    const r = await fetch(
+      `https://graph.facebook.com/v21.0/${META_PIXEL}/events?access_token=${encodeURIComponent(token)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(corpo),
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    if (!r.ok) console.error("Meta CAPI respondeu", r.status, (await r.text()).slice(0, 300));
+  } catch (err) {
+    console.error("Falha ao enviar o lead à Meta:", err);
+  }
 }
 
 // ------------------------------------------------------------- CRM do cliente

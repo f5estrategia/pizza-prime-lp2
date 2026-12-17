@@ -110,12 +110,19 @@ export const useLeadSubmission = ({ identificador, lp, deduzirOrigem = false }: 
     // 1. Grava o lead na planilha pela função /api/lead do próprio domínio,
     //    que repassa ao Apps Script (ver api/lead.ts). Dado pessoal não sai
     //    mais do navegador direto para script.google.com.
+    // Mesmo id no evento do navegador (GTM) e no envio do servidor (API de
+    // Conversões, em api/lead.ts): a Meta junta os dois e conta o lead uma vez.
+    const event_id =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : Date.now().toString(36) + Math.random().toString(36).slice(2);
+
     let ok = false;
     try {
       const r = await fetch(API_BASE + "/api/lead", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({ ...formData, event_id }),
       });
       ok = r.ok;
     } catch (err) {
@@ -146,7 +153,7 @@ export const useLeadSubmission = ({ identificador, lp, deduzirOrigem = false }: 
       );
       const extra = lp ? { lp } : {};
       window.dataLayer = window.dataLayer || [];
-      window.dataLayer.push({ event: "form_submit", ...formData, ...extra, user_data });
+      window.dataLayer.push({ event: "form_submit", ...formData, ...extra, event_id, user_data });
       window.dataLayer.push({ event: "conversion_obrigado", page: "/obrigado", ...extra, user_data });
     } catch (err) {
       console.warn("Erro no tracking.", err);
