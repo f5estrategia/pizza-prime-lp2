@@ -100,8 +100,8 @@ export async function POST(req: Request) {
 
 // ------------------------------------------------------------- Meta (API de Conversões)
 // O Pixel do navegador só carrega depois do aceite de cookies e perde o clique de
-// quem abre pelo navegador do Instagram: em dez/2026 a Meta marcou 1 lead no
-// SITE-VOLUME contra 7 na planilha. Aqui o CompleteRegistration sai também pelo
+// quem abre pelo navegador do Instagram: em 01-16/12/2026 a Meta marcou 5
+// cadastros no SITE-VOLUME contra 7 na planilha. Aqui o CompleteRegistration sai também pelo
 // servidor, com o mesmo event_id do evento do GTM, e a Meta conta uma vez só.
 // Sem META_CAPI_TOKEN (token da API de Conversões do pixel, na Vercel), não faz nada.
 
